@@ -1,0 +1,534 @@
+--[[
+	Executor-Ready Rayfield UI LocalScript
+	Place this in your executor and execute.
+	Automatically fetches Rayfield from the internet.
+	All features from the original design are included.
+]]
+
+-- 1. Fetch and load Rayfield
+local Rayfield = loadstring(game:HttpGet("https://raw.githubusercontent.com/shlexware/Rayfield/main/source"))()
+
+-- 2. Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+
+-- 3. Window Creation
+local Window = Rayfield:CreateWindow({
+	Name = "Universal Tools",
+	LoadingTitle = "Loading...",
+	LoadingSubtitle = "by Developer",
+	ConfigurationSaving = {Enabled = false},
+	Discord = {Enabled = false},
+	KeySystem = false
+})
+
+-- 4. Tabs
+local PlayerToolsTab = Window:CreateTab("Player Tools")
+local VisualToolsTab = Window:CreateTab("Visual Tools")
+local MovementTab = Window:CreateTab("Movement")
+local SettingsTab = Window:CreateTab("Settings")
+
+-- 5. Global State & Helpers
+local notificationsEnabled = true
+
+local function notify(title, message, icon)
+	if notificationsEnabled then
+		Rayfield:Notify({
+			Title = title,
+			Content = message,
+			Duration = 3,
+			Image = icon or "checkmark"
+		})
+	end
+end
+
+-- ==================== Player Tools ====================
+local selectedPlayer = nil
+local currentHighlight = nil
+local trackingConnection = nil
+local distanceLabel
+
+-- Refresh dropdown
+local function updatePlayerDropdown(dropdown)
+	local options = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player then
+			table.insert(options, plr.Name)
+		end
+	end
+	dropdown:Set(options)
+end
+
+-- Highlight logic
+local function setHighlight(targetPlayer, enabled)
+	if currentHighlight then
+		currentHighlight:Destroy()
+		currentHighlight = nil
+	end
+	if trackingConnection then
+		trackingConnection:Disconnect()
+		trackingConnection = nil
+	end
+	if not enabled or not targetPlayer then return end
+
+	local function attachHighlight(char)
+		if currentHighlight then currentHighlight:Destroy() end
+		currentHighlight = Instance.new("Highlight")
+		currentHighlight.Name = "PlayerHighlight"
+		currentHighlight.FillColor = Color3.fromRGB(255, 255, 0)
+		currentHighlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+		currentHighlight.FillTransparency = 0.5
+		currentHighlight.OutlineTransparency = 0
+		currentHighlight.Parent = char
+	end
+
+	if targetPlayer.Character then
+		attachHighlight(targetPlayer.Character)
+	end
+	trackingConnection = targetPlayer.CharacterAdded:Connect(attachHighlight)
+end
+
+local function clearHighlight()
+	if trackingConnection then
+		trackingConnection:Disconnect()
+		trackingConnection = nil
+	end
+	if currentHighlight then
+		currentHighlight:Destroy()
+		currentHighlight = nil
+	end
+end
+
+-- UI elements
+local playerDropdown = PlayerToolsTab:CreateDropdown({
+	Name = "Select Player",
+	Options = {},
+	CurrentOption = nil,
+	Callback = function(value)
+		local found
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Name == value then
+				found = plr
+				break
+			end
+		end
+		selectedPlayer = found
+		if not selectedPlayer then
+			clearHighlight()
+		end
+		if selectedPlayer and highlightToggle.CurrentValue then
+			clearHighlight()
+			setHighlight(selectedPlayer, true)
+		end
+	end,
+})
+
+local highlightToggle = PlayerToolsTab:CreateToggle({
+	Name = "Highlight Target",
+	CurrentValue = false,
+	Callback = function(enabled)
+		if enabled and selectedPlayer then
+			clearHighlight()
+			setHighlight(selectedPlayer, true)
+		elseif not enabled then
+			clearHighlight()
+		end
+	end,
+})
+
+distanceLabel = PlayerToolsTab:CreateLabel({Name = "Distance: N/A"})
+
+-- Periodic update
+local updateConnection
+updateConnection = RunService.Heartbeat:Connect(function()
+	updatePlayerDropdown(playerDropdown)
+	if selectedPlayer and selectedPlayer.Parent and character and character.PrimaryPart then
+		local targetChar = selectedPlayer.Character
+		if targetChar and targetChar.PrimaryPart then
+			local dist = (character.PrimaryPart.Position - targetChar.PrimaryPart.Position).Magnitude
+			distanceLabel:Set("Distance: " .. string.format("%.1f", dist) .. " studs")
+		else
+			distanceLabel:Set("Distance: N/A (no character)")
+		end
+	else
+		distanceLabel:Set("Distance: N/A")
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+	if plr == selectedPlayer then
+		selectedPlayer = nil
+		clearHighlight()
+		highlightToggle:Set(false)
+	end
+	updatePlayerDropdown(playerDropdown)
+end)
+
+-- ==================== Visual Tools ====================
+local allHighlights = {}
+local allBillboards = {}
+local allPlayersOutlineToggle
+local charInfoToggle
+
+allPlayersOutlineToggle = VisualToolsTab:CreateToggle({
+	Name = "Player Outlines",
+	CurrentValue = false,
+	Callback = function(enabled)
+		if enabled then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= player then
+					local function addHighlight(char)
+						local hl = Instance.new("Highlight")
+						hl.Name = "GlobalOutline"
+						hl.FillTransparency = 1
+						hl.OutlineColor = Color3.fromRGB(0, 170, 255)
+						hl.Parent = char
+						table.insert(allHighlights, hl)
+					end
+					if plr.Character then addHighlight(plr.Character) end
+					plr.CharacterAdded:Connect(addHighlight)
+				end
+			end
+		else
+			for _, hl in ipairs(allHighlights) do hl:Destroy() end
+			allHighlights = {}
+		end
+	end,
+})
+
+charInfoToggle = VisualToolsTab:CreateToggle({
+	Name = "Character Info",
+	CurrentValue = false,
+	Callback = function(enabled)
+		if enabled then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= player then
+					local function addBillboard(char)
+						local billboard = Instance.new("BillboardGui")
+						billboard.Name = "InfoDisplay"
+						billboard.Size = UDim2.new(0, 200, 0, 50)
+						billboard.StudsOffset = Vector3.new(0, 3, 0)
+						billboard.AlwaysOnTop = true
+						billboard.Parent = char:WaitForChild("Head")
+
+						local textLabel = Instance.new("TextLabel")
+						textLabel.Size = UDim2.new(1,0,1,0)
+						textLabel.BackgroundTransparency = 1
+						textLabel.TextColor3 = Color3.new(1,1,1)
+						textLabel.TextStrokeTransparency = 0.5
+						textLabel.Font = Enum.Font.SourceSansBold
+						textLabel.TextScaled = true
+						textLabel.Parent = billboard
+
+						local hum = char:WaitForChild("Humanoid")
+						local function update()
+							textLabel.Text = plr.Name .. "\nHP: " .. math.floor(hum.Health) .. "/" .. math.floor(hum.MaxHealth)
+						end
+						update()
+						local conn = hum.HealthChanged:Connect(update)
+						table.insert(allBillboards, {gui = billboard, conn = conn})
+					end
+					if plr.Character then addBillboard(plr.Character) end
+					plr.CharacterAdded:Connect(addBillboard)
+				end
+			end
+		else
+			for _, data in ipairs(allBillboards) do
+				data.gui:Destroy()
+				data.conn:Disconnect()
+			end
+			allBillboards = {}
+		end
+	end,
+})
+
+-- Handle new players joining while toggles are active
+Players.PlayerAdded:Connect(function(plr)
+	if plr == player then return end
+	if allPlayersOutlineToggle.CurrentValue then
+		local function addHighlight(char)
+			local hl = Instance.new("Highlight")
+			hl.Name = "GlobalOutline"
+			hl.FillTransparency = 1
+			hl.OutlineColor = Color3.fromRGB(0, 170, 255)
+			hl.Parent = char
+			table.insert(allHighlights, hl)
+		end
+		if plr.Character then addHighlight(plr.Character) end
+		plr.CharacterAdded:Connect(addHighlight)
+	end
+	if charInfoToggle.CurrentValue then
+		local function addBillboard(char)
+			local billboard = Instance.new("BillboardGui")
+			billboard.Size = UDim2.new(0, 200, 0, 50)
+			billboard.StudsOffset = Vector3.new(0, 3, 0)
+			billboard.AlwaysOnTop = true
+			billboard.Parent = char:WaitForChild("Head")
+			local textLabel = Instance.new("TextLabel")
+			textLabel.Size = UDim2.new(1,0,1,0)
+			textLabel.BackgroundTransparency = 1
+			textLabel.TextColor3 = Color3.new(1,1,1)
+			textLabel.TextStrokeTransparency = 0.5
+			textLabel.Font = Enum.Font.SourceSansBold
+			textLabel.TextScaled = true
+			textLabel.Parent = billboard
+			local hum = char:WaitForChild("Humanoid")
+			local function update()
+				textLabel.Text = plr.Name .. "\nHP: " .. math.floor(hum.Health) .. "/" .. math.floor(hum.MaxHealth)
+			end
+			update()
+			local conn = hum.HealthChanged:Connect(update)
+			table.insert(allBillboards, {gui = billboard, conn = conn})
+		end
+		if plr.Character then addBillboard(plr.Character) end
+		plr.CharacterAdded:Connect(addBillboard)
+	end
+end)
+
+-- ==================== Movement ====================
+local function getHumanoid()
+	local char = player.Character
+	if char then return char:FindFirstChildOfClass("Humanoid") end
+end
+
+local walkSlider = MovementTab:CreateSlider({
+	Name = "Walk Speed",
+	Range = {16, 200},
+	Increment = 1,
+	CurrentValue = 16,
+	Callback = function(value)
+		local hum = getHumanoid()
+		if hum then hum.WalkSpeed = value end
+	end,
+})
+
+local jumpSlider = MovementTab:CreateSlider({
+	Name = "Jump Power",
+	Range = {50, 300},
+	Increment = 1,
+	CurrentValue = 50,
+	Callback = function(value)
+		local hum = getHumanoid()
+		if hum then hum.JumpPower = value end
+	end,
+})
+
+local infiniteJumpConnection = nil
+local infiniteJumpToggle = MovementTab:CreateToggle({
+	Name = "Infinite Jump",
+	CurrentValue = false,
+	Callback = function(enabled)
+		if enabled then
+			local hum = getHumanoid()
+			if hum then
+				infiniteJumpConnection = hum.StateChanged:Connect(function(_, newState)
+					if newState == Enum.HumanoidStateType.Landed then
+						hum:ChangeState(Enum.HumanoidStateType.Jumping)
+					end
+				end)
+			end
+		else
+			if infiniteJumpConnection then
+				infiniteJumpConnection:Disconnect()
+				infiniteJumpConnection = nil
+			end
+		end
+	end,
+})
+
+local gravitySlider = MovementTab:CreateSlider({
+	Name = "Gravity",
+	Range = {0, 300},
+	Increment = 1,
+	CurrentValue = workspace.Gravity,
+	Callback = function(value)
+		workspace.Gravity = value
+	end,
+})
+
+local flightToggle = MovementTab:CreateToggle({
+	Name = "Flight Mode",
+	CurrentValue = false,
+	Callback = function(enabled)
+		local char = player.Character
+		if not char then return end
+		local root = char:FindFirstChild("HumanoidRootPart")
+		if not root then return end
+
+		if enabled then
+			local bodyGyro = Instance.new("BodyGyro")
+			bodyGyro.MaxTorque = Vector3.new(400000, 400000, 400000)
+			bodyGyro.P = 12500
+			bodyGyro.D = 500
+			bodyGyro.CFrame = root.CFrame
+			bodyGyro.Parent = root
+
+			local bodyVelocity = Instance.new("BodyVelocity")
+			bodyVelocity.MaxForce = Vector3.new(400000, 400000, 400000)
+			bodyVelocity.Velocity = Vector3.zero
+			bodyVelocity.P = 12500
+			bodyVelocity.Parent = root
+
+			local flightConn
+			flightConn = RunService.Heartbeat:Connect(function()
+				if not char or not root or not root.Parent then
+					flightConn:Disconnect()
+					return
+				end
+				local cam = workspace.CurrentCamera
+				if not cam then return end
+				bodyGyro.CFrame = cam.CFrame
+
+				local moveDir = Vector3.zero
+				local hum = getHumanoid()
+				if hum and hum.MoveDirection.Magnitude > 0 then
+					moveDir = hum.MoveDirection
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir = moveDir + cam.CFrame.LookVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir = moveDir - cam.CFrame.LookVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir = moveDir - cam.CFrame.RightVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir = moveDir + cam.CFrame.RightVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir = moveDir + Vector3.new(0,1,0) end
+				if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then moveDir = moveDir + Vector3.new(0,-1,0) end
+
+				local speed = 50
+				bodyVelocity.Velocity = moveDir.Unit * speed
+			end)
+
+			flightToggle.FlightConnection = flightConn
+			flightToggle.FlightGyro = bodyGyro
+			flightToggle.FlightVelocity = bodyVelocity
+		else
+			if flightToggle.FlightConnection then
+				flightToggle.FlightConnection:Disconnect()
+				flightToggle.FlightConnection = nil
+			end
+			if flightToggle.FlightGyro then
+				flightToggle.FlightGyro:Destroy()
+				flightToggle.FlightGyro = nil
+			end
+			if flightToggle.FlightVelocity then
+				flightToggle.FlightVelocity:Destroy()
+				flightToggle.FlightVelocity = nil
+			end
+		end
+	end,
+})
+
+MovementTab:CreateButton({
+	Name = "Reset Movement",
+	Callback = function()
+		local hum = getHumanoid()
+		if hum then
+			hum.WalkSpeed = 16
+			hum.JumpPower = 50
+			walkSlider:Set(16)
+			jumpSlider:Set(50)
+		end
+		workspace.Gravity = 196.2
+		gravitySlider:Set(196.2)
+		if infiniteJumpToggle.CurrentValue then infiniteJumpToggle:Set(false) end
+		if flightToggle.CurrentValue then flightToggle:Set(false) end
+		notify("Movement Reset", "All movement values returned to default.")
+	end,
+})
+
+-- ==================== Settings ====================
+SettingsTab:CreateToggle({
+	Name = "Notifications",
+	CurrentValue = true,
+	Callback = function(enabled) notificationsEnabled = enabled end,
+})
+
+local performanceToggle = SettingsTab:CreateToggle({
+	Name = "Performance Mode",
+	CurrentValue = false,
+	Callback = function(enabled)
+		if enabled then
+			if updateConnection then updateConnection:Disconnect() end
+			updateConnection = nil
+			notify("Performance Mode", "Reduced update frequency to save resources.", "speed")
+		else
+			if not updateConnection then
+				updateConnection = RunService.Heartbeat:Connect(function()
+					updatePlayerDropdown(playerDropdown)
+					if selectedPlayer and selectedPlayer.Parent and character and character.PrimaryPart then
+						local targetChar = selectedPlayer.Character
+						if targetChar and targetChar.PrimaryPart then
+							local dist = (character.PrimaryPart.Position - targetChar.PrimaryPart.Position).Magnitude
+							distanceLabel:Set("Distance: " .. string.format("%.1f", dist) .. " studs")
+						else
+							distanceLabel:Set("Distance: N/A (no character)")
+						end
+					else
+						distanceLabel:Set("Distance: N/A")
+					end
+				end)
+			end
+		end
+	end,
+})
+
+SettingsTab:CreateButton({
+	Name = "Destroy UI",
+	Callback = function()
+		clearHighlight()
+		if updateConnection then updateConnection:Disconnect() end
+		for _, hl in ipairs(allHighlights) do hl:Destroy() end
+		allHighlights = {}
+		for _, data in ipairs(allBillboards) do
+			data.gui:Destroy()
+			data.conn:Disconnect()
+		end
+		allBillboards = {}
+		local hum = getHumanoid()
+		if hum then
+			hum.WalkSpeed = 16
+			hum.JumpPower = 50
+		end
+		workspace.Gravity = 196.2
+		if infiniteJumpConnection then infiniteJumpConnection:Disconnect() end
+		Rayfield:Destroy()
+		script:Destroy()
+	end,
+})
+
+-- ==================== Character respawn handling ====================
+player.CharacterAdded:Connect(function(char)
+	character = char
+	local hum = char:WaitForChild("Humanoid")
+	hum.WalkSpeed = walkSlider.CurrentValue
+	hum.JumpPower = jumpSlider.CurrentValue
+
+	if flightToggle.CurrentValue then
+		flightToggle:Set(false)
+		flightToggle:Set(true)
+	end
+	if infiniteJumpToggle.CurrentValue then
+		if infiniteJumpConnection then infiniteJumpConnection:Disconnect() end
+		infiniteJumpConnection = hum.StateChanged:Connect(function(_, newState)
+			if newState == Enum.HumanoidStateType.Landed then
+				hum:ChangeState(Enum.HumanoidStateType.Jumping)
+			end
+		end)
+	end
+	if highlightToggle.CurrentValue and selectedPlayer then
+		clearHighlight()
+		setHighlight(selectedPlayer, true)
+	end
+end)
+
+if player.Character then
+	local hum = player.Character:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.WalkSpeed = walkSlider.CurrentValue
+		hum.JumpPower = jumpSlider.CurrentValue
+	end
+end
+
+notify("UI Loaded", "Welcome! Use the tabs to explore features.")
